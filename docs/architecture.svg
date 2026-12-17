@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 784" width="720" height="784" role="img" aria-label="k8s-query-mcp 架构图：个人 stdio 与团队 HTTP 入口汇聚到只读内核，再访问 Kubernetes API">
+  <style>
+    .bg { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); stroke-width: 1; }
+    .title { fill: #171717; font: 600 18px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .caption { fill: #52525B; font: 400 12px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .node { fill: #FFFFFF; stroke: rgba(23,23,23,0.14); stroke-width: 1; }
+    .nodeBrand { fill: #E9FEF2; stroke: #0FDC78; stroke-width: 1.5; }
+    .nodeExternal { fill: #FFFFFF; stroke: rgba(82,82,91,0.45); stroke-width: 1.2; }
+    .boundary { fill: #F4FEF8; stroke: rgba(82,82,91,0.4); stroke-width: 1.2; stroke-dasharray: 6 5; }
+    .nodeTitle { fill: #171717; font: 500 14px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .nodeSub { fill: #52525B; font: 400 12px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .brandTitle { fill: #004D26; font: 500 14px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .brandSub { fill: #004D26; opacity: 0.82; font: 400 12px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .boundaryLabel { fill: #004D26; font: 500 12px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .conn { fill: none; stroke: rgba(82,82,91,0.65); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .connBrand { fill: none; stroke: #0FDC78; stroke-width: 1.7; stroke-dasharray: 6 5; stroke-linecap: round; stroke-linejoin: round; }
+    .arrowNeutral { fill: rgba(82,82,91,0.75); }
+    .arrowBrand { fill: #0FDC78; }
+    .labelBg { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); stroke-width: 1; }
+    .labelText { fill: #171717; font: 500 12px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+    .legendText { fill: #52525B; font: 400 12px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
+  </style>
+
+  <rect class="bg" x="0.5" y="0.5" width="719" height="783" rx="14"/>
+
+  <text class="title" x="40" y="46">k8s-query-mcp 架构</text>
+  <text class="caption" x="40" y="68">两条入口，一个只读内核，零写操作</text>
+
+  <defs>
+    <marker id="arrowN" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowNeutral" d="M1 1 L7 4 L1 7 Z"/>
+    </marker>
+    <marker id="arrowB" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="arrowBrand" d="M1 1 L7 4 L1 7 Z"/>
+    </marker>
+  </defs>
+
+  <!-- 调用方 -->
+  <rect class="nodeExternal" x="200" y="88" width="320" height="40" rx="20"/>
+  <text class="nodeTitle" x="360" y="113" text-anchor="middle">Agent · Trae / Claude Desktop / 自研</text>
+
+  <!-- 两条入口 -->
+  <rect class="node" x="60" y="160" width="290" height="74" rx="10"/>
+  <text class="nodeTitle" x="76" y="186">个人部署 · stdio</text>
+  <text class="nodeSub" x="76" y="206">本机子进程 · 无端口 · 无鉴权</text>
+  <text class="nodeSub" x="76" y="222">凭据：~/.kube/config</text>
+
+  <rect class="node" x="370" y="160" width="290" height="74" rx="10"/>
+  <text class="nodeTitle" x="386" y="186">团队部署 · streamable-http</text>
+  <text class="nodeSub" x="386" y="206">POST /mcp · Bearer token</text>
+  <text class="nodeSub" x="386" y="222">凭据：ECS 上的 kubeconfig</text>
+
+  <!-- 服务边界 -->
+  <rect class="boundary" x="40" y="264" width="640" height="368" rx="14"/>
+  <text class="boundaryLabel" x="56" y="288">k8s-mcp 只读内核</text>
+
+  <!-- 内核模块 -->
+  <rect class="nodeBrand" x="170" y="308" width="380" height="56" rx="8"/>
+  <text class="brandTitle" x="186" y="330">FastMCP · 7 个只读工具</text>
+  <text class="brandSub" x="186" y="350">cluster_overview · list_pods · get_pod_logs</text>
+
+  <rect class="node" x="170" y="388" width="380" height="56" rx="8"/>
+  <text class="nodeTitle" x="186" y="410">_run 统一包装</text>
+  <text class="nodeSub" x="186" y="430">request_id · 计时 · metrics · 结构化日志</text>
+
+  <rect class="node" x="170" y="468" width="380" height="56" rx="8"/>
+  <text class="nodeTitle" x="186" y="490">前置校验</text>
+  <text class="nodeSub" x="186" y="510">namespace 白名单 · 结果截断 · 超时 · 熔断</text>
+
+  <rect class="node" x="170" y="548" width="380" height="56" rx="8"/>
+  <text class="nodeTitle" x="186" y="570">K8sClient</text>
+  <text class="nodeSub" x="186" y="590">kubeconfig / in-cluster SA · 只读凭据</text>
+
+  <!-- Kubernetes -->
+  <rect class="nodeExternal" x="210" y="672" width="300" height="60" rx="10"/>
+  <text class="nodeTitle" x="226" y="698">Kubernetes API Server</text>
+  <text class="nodeSub" x="226" y="718">只读 RBAC 权限</text>
+
+  <!-- 连接线 -->
+  <path class="conn" d="M360 128 V142 Q360 146 356 146 H209 Q205 146 205 150 V160" marker-end="url(#arrowN)"/>
+  <path class="connBrand" d="M360 128 V142 Q360 146 364 146 H511 Q515 146 515 150 V160" marker-end="url(#arrowB)"/>
+
+  <path class="conn" d="M205 234 V244 Q205 248 209 248 H296 Q300 248 300 252 V308" marker-end="url(#arrowN)"/>
+  <path class="connBrand" d="M515 234 V244 Q515 248 511 248 H424 Q420 248 420 252 V308" marker-end="url(#arrowB)"/>
+
+  <path class="conn" d="M360 364 V388" marker-end="url(#arrowN)"/>
+  <path class="conn" d="M360 444 V468" marker-end="url(#arrowN)"/>
+  <path class="conn" d="M360 524 V548" marker-end="url(#arrowN)"/>
+  <path class="conn" d="M360 604 V672" marker-end="url(#arrowN)"/>
+
+  <!-- 连接线标注 -->
+  <rect class="labelBg" x="376" y="636" width="168" height="24" rx="8"/>
+  <text class="labelText" x="460" y="652" text-anchor="middle">HTTPS · 只读 RBAC</text>
+
+  <!-- 图例 -->
+  <rect x="40" y="750" width="18" height="12" rx="3" fill="#FFFFFF" stroke="rgba(82,82,91,0.45)"/>
+  <text class="legendText" x="66" y="761">外部系统</text>
+
+  <rect x="140" y="750" width="18" height="12" rx="3" fill="#E9FEF2" stroke="#0FDC78"/>
+  <text class="legendText" x="166" y="761">核心模块</text>
+
+  <rect x="240" y="750" width="18" height="12" rx="3" fill="#FFFFFF" stroke="rgba(23,23,23,0.14)"/>
+  <text class="legendText" x="266" y="761">内部模块</text>
+
+  <rect x="340" y="750" width="18" height="12" rx="3" fill="#F4FEF8" stroke="rgba(82,82,91,0.4)" stroke-dasharray="3 2"/>
+  <text class="legendText" x="366" y="761">服务边界</text>
+
+  <line x1="440" y1="756" x2="458" y2="756" stroke="#0FDC78" stroke-width="2" stroke-dasharray="6 5" stroke-linecap="round"/>
+  <text class="legendText" x="466" y="761">主链路</text>
+
+  <line x1="540" y1="756" x2="558" y2="756" stroke="rgba(82,82,91,0.65)" stroke-width="2" stroke-linecap="round"/>
+  <text class="legendText" x="566" y="761">普通链路</text>
+</svg>

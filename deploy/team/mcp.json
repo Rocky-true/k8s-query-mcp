@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "kubernetes": {
+      "type": "http",
+      "url": "http://<ECS公网IP>:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer <K8S_MCP_TOKEN>"
+      }
+    }
+  }
+}

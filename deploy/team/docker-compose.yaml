@@ -1,0 +1,43 @@
+# 团队部署：streamable-http 常驻服务（唯一入口 /mcp）
+# 使用：
+#   cd deploy/team
+#   cp ../../.env.example .env        # 必须设置 K8S_MCP_TOKEN
+#   cp ~/.kube/config ./kubeconfig
+#   docker compose up -d --build
+services:
+  k8s-mcp:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: k8s-mcp:0.1.0
+    container_name: k8s-mcp
+    restart: unless-stopped
+    command: ["--transport=streamable-http"]
+    env_file:
+      - .env
+    environment:
+      K8S_MCP_HOST: "0.0.0.0"
+      K8S_MCP_PORT: "8080"
+      K8S_KUBECONFIG: "/kubeconfig"
+      # 团队部署强制要求 token：未设置时 compose 直接拒绝启动
+      K8S_MCP_TOKEN: "${K8S_MCP_TOKEN:?请在 .env 中设置 K8S_MCP_TOKEN}"
+    ports:
+      - "0.0.0.0:8080:8080"       # MCP（streamable-http，路径 /mcp）
+      - "127.0.0.1:9110:9110"     # 自身 metrics，只给本机抓
+    volumes:
+      # 默认用 deploy/team/kubeconfig；服务器上的 kubeconfig 可用 KUBECONFIG_PATH 指定绝对路径
+      - ${KUBECONFIG_PATH:-./kubeconfig}:/kubeconfig:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+    cpus: 0.5
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

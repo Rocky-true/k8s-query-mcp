@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+kubeconfig
+kubeconfig.*
+data
+dist
+*.tar
+*.tar.gz
+__pycache__
+*.pyc
+.venv
+.idea
+.vscode
