@@ -2,17 +2,56 @@
 
 只读的 Kubernetes MCP Server：让 AI Agent（Trae / Claude Desktop / 自研 Agent）用一句话排查集群问题。
 
-它是一个**瘦适配器**：只做只读查询、结果整形、基础防护、统一错误码和自身可观测，不包含任何写操作，也不读取 Secret。适合作为 AIOps 演示或团队内部的只读查询入口。
+- 只读：7 个查询工具，没有 create / update / delete / exec，也不读取 Secret
+- 适合 AIOps 演示或团队内部的只读查询入口
 
-## 第 0 步：准备 kubeconfig（新手照做）
+下面按「阿里云 Workbench 登录 ECS + ACK 集群」的场景，从零走一遍。照着做即可跑通。
 
-**1. 在阿里云 ACK 控制台拿到 kubeconfig**
+---
 
-登录阿里云 → 容器服务 ACK → 集群 → 点进你的集群 → 「集群信息」→ 找到「连接信息 / KubeConfig」→ 复制或下载 kubeconfig 内容。
+## 开始前准备
 
-> 如果集群开启了 API Server 访问白名单，需要把当前 ECS 的公网 IP 加进去，否则会连不上。
+| 你要有的东西 | 说明 |
+|---|---|
+| 一台阿里云 ECS | 能通过阿里云 Workbench 登录，后面命令都在它上面执行 |
+| 一个 ACK 集群 | 阿里云容器服务 Kubernetes 集群 |
+| 一个 MCP 客户端 | Trae / Claude Desktop / 任何支持 MCP 的 Agent |
 
-**2. 在 Workbench 终端保存到固定位置**
+> 整个方案只部署 **1 个服务**（ECS 上的 Docker 容器），kubeconfig 只放在 ECS 上；团队成员本机不需要 kubeconfig，也不用装任何东西。
+
+---
+
+## 第 1 步：在 ECS 上安装 Docker
+
+用 Workbench 登录 ECS，执行：
+
+```bash
+docker --version
+docker compose version
+```
+
+如果提示 `command not found`，执行：
+
+```bash
+curl -fsSL https://get.docker.com | sh
+systemctl enable --now docker
+docker --version
+```
+
+看到版本号即可。
+
+---
+
+## 第 2 步：把 ACK 的 kubeconfig 放到 ECS
+
+### 2.1 从 ACK 控制台复制 kubeconfig
+
+登录阿里云 → 容器服务 ACK → 集群 → 点进你的集群 → 「集群信息」→ 找到「连接信息 / KubeConfig」→ 复制（或下载）kubeconfig 内容。
+
+> 如果集群开启了 **API Server 访问控制白名单**：把当前 ECS 的公网 IP 加进去，否则后面连不上。
+> 如果没开启白名单，跳过即可。
+
+### 2.2 保存到 ECS 的固定位置
 
 ```bash
 mkdir -p ~/.kube
@@ -20,102 +59,101 @@ cat > ~/.kube/config      # 粘贴复制的内容，按 Ctrl+D 结束
 chmod 600 ~/.kube/config
 ```
 
-**3. 验证**
+### 2.3 验证
 
 ```bash
 kubectl get nodes
 ```
 
-能列出节点就说明 kubeconfig 可用。之后这个工具默认就会读 `~/.kube/config`。
+能列出节点就说明 kubeconfig 可用。（如果 ECS 上没有 `kubectl`，可以先跳过这一步，第 6 步会通过 MCP 工具验证。）
 
-> 不想覆盖本机 `~/.kube/config` 时，可以把 ACK 下载的 kubeconfig 放在任意位置（例如 `~/.kube/ack-config`），用 `K8S_KUBECONFIG` 指定路径即可，工具不会去读别的 kubeconfig。
+> 不想覆盖 ECS 上已有的 `~/.kube/config` 时，可以另存为 `~/.kube/ack-config`，并在后面用 `K8S_KUBECONFIG` 指定路径。
 
-**可选：换成只读 kubeconfig（不懂 RBAC 就直接跑这个脚本）**
+### 2.4 可选：换成只读 kubeconfig（不懂 RBAC 就跳过，或直接跑脚本）
 
 ```bash
+# 需要先在 ECS 上拿到本项目代码（见第 3 步）
 bash scripts/make-readonly-kubeconfig.sh
 ```
 
-脚本会创建 `k8s-mcp-viewer` ServiceAccount，绑定 Kubernetes 内置的只读 `view` ClusterRole，生成 `~/.kube/config-readonly`。
+脚本会创建 `k8s-mcp-viewer` ServiceAccount、绑定 Kubernetes 内置只读 `view` ClusterRole，生成 `~/.kube/config-readonly`。后面的 `quickstart team` 会优先使用它。
+
+---
+
+## 第 3 步：在 ECS 上启动服务
+
+### 3.1 拉取代码
 
 ```bash
-KUBECONFIG=~/.kube/config-readonly kubectl get nodes   # 验证只读 kubeconfig
+git clone https://github.com/Rocky-true/k8s-query-mcp.git
+cd k8s-query-mcp
 ```
 
-使用只读 kubeconfig 时：
-
-- 个人模式：在 `mcp.json` 的 `env` 里加 `"K8S_KUBECONFIG": "~/.kube/config-readonly"`
-- 团队模式：`cp ~/.kube/config-readonly deploy/team/kubeconfig`（`quickstart team` 也会优先用它）
-
-**还需要**：一台能通过阿里云 Workbench 登录的 ECS、Python 3.10+ 或 Docker、一个 MCP 客户端（Trae / Claude Desktop / 任意支持 MCP 的 Agent）。
-
-只读权限就够：代码里没有 create / update / delete / exec，也不提供 Secret 读取。
-
-## 白名单要开哪些（检查清单）
-
-| 白名单 | 在哪里配 | 要放行 / 填写什么 |
-|---|---|---|
-| 阿里云安全组（ECS 入方向） | ECS 控制台 → 安全组 → 入方向 | 放行 TCP `8080`，来源填办公网 / 你的出口 IP；**不要**放行 `9110`（metrics 只绑 `127.0.0.1`） |
-| ACK API Server 访问白名单 | ACK 控制台 → 集群 → 集群信息 → API Server 访问控制 | 如果集群开启了白名单，把运行 `k8s-mcp` 的 ECS 公网 IP（走内网时填内网 IP）加进去 |
-| 工具自身的 namespace 白名单 | `deploy/team/.env` 或 `mcp.json` 的 `env`：`K8S_NAMESPACE_ALLOWLIST` | 允许查询的 namespace，逗号分隔，例如 `default,monitoring`；不设 = 全部允许 |
-| 个人模式 | 无需开网络白名单 | stdio 不监听端口，只需要 kubeconfig 可用 |
-
-## 两种部署方式
-
-### 方式一：个人使用（stdio）
-
-适合：一个人通过 Workbench 登录 ECS 使用。**没有端口、没有鉴权**，权限边界就是那台机器上的 kubeconfig。
-
-```bash
-bash scripts/quickstart.sh personal
-```
-
-脚本会执行 `pip install -e .`，并把可直接粘贴到 Trae / Claude Desktop 的 MCP 配置打印出来：
-
-```json
-{
-  "mcpServers": {
-    "kubernetes": {
-      "command": "k8s-mcp",
-      "env": {
-        "K8S_MCP_METRICS_PORT": "0"
-      }
-    }
-  }
-}
-```
-
-kubeconfig 不在默认路径时，在 `env` 里加一行：
-
-```json
-"env": {
-  "K8S_KUBECONFIG": "~/.kube/config",
-  "K8S_MCP_METRICS_PORT": "0"
-}
-```
-
-### 方式二：团队使用（streamable-http）
-
-适合：多人共用，部署在 Workbench 登录的那台 ECS 上。服务常驻监听 `8080`，入口 `POST /mcp`，**强制 Bearer token**。
-
-> 推荐用法：kubeconfig 只放在 ECS 上（由服务端读取），团队成员本机不需要 kubeconfig，也不用安装 `k8s-mcp`，只填 `mcp.json` 的 URL 和 token 即可。
+### 3.2 一键启动
 
 ```bash
 bash scripts/quickstart.sh team
 ```
 
-脚本会自动完成：生成随机 `K8S_MCP_TOKEN` 写入 `deploy/team/.env` → 复制 kubeconfig 到 `deploy/team/kubeconfig`（优先 `~/.kube/config-readonly`，否则 `~/.kube/config`）→ `docker compose up -d --build` → 打印接入配置和 token。
+脚本会自动完成：
 
-也可以手动：
+1. 生成随机 `K8S_MCP_TOKEN` 写入 `deploy/team/.env`
+2. 复制 kubeconfig 到 `deploy/team/kubeconfig`（优先 `~/.kube/config-readonly`，否则 `~/.kube/config`）
+3. `docker compose up -d --build` 启动容器
+4. 打印访问地址、Token 和可直接粘贴的 `mcp.json`
 
-```bash
-cd deploy/team
-cp ../../.env.example .env        # 编辑 .env：必须设置 K8S_MCP_TOKEN，按需设置 K8S_NAMESPACE_ALLOWLIST
-cp ~/.kube/config ./kubeconfig
-docker compose up -d --build
+成功后你会看到类似输出：
+
+```
+服务已启动：http://127.0.0.1:8080/mcp
+Token: xxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-团队成员（本机无需 kubeconfig）的 Trae / Claude Desktop 接入配置（见 [deploy/team/mcp.json](deploy/team/mcp.json)）：
+### 3.3 确认服务正常
+
+```bash
+docker ps --filter name=k8s-mcp
+```
+
+应看到 `k8s-mcp` 状态为 `Up`。
+
+```bash
+curl -i http://127.0.0.1:8080/mcp
+```
+
+不带 token 应返回 **401**（说明服务在跑、鉴权生效）。
+
+记住 Token（`cat deploy/team/.env | grep K8S_MCP_TOKEN`），第 5 步要用。
+
+> 手动启动也可以：
+> ```bash
+> cd deploy/team
+> cp ../../.env.example .env      # 编辑：设置 K8S_MCP_TOKEN，按需设置 K8S_NAMESPACE_ALLOWLIST
+> cp ~/.kube/config ./kubeconfig
+> docker compose up -d --build
+> ```
+> compose 里 `K8S_MCP_TOKEN` 是必填项，没设会直接拒绝启动。
+
+---
+
+## 第 4 步：开放端口（白名单检查清单）
+
+| 白名单 | 在哪里配 | 要放行 / 填写什么 |
+|---|---|---|
+| 阿里云安全组（ECS 入方向） | ECS 控制台 → 安全组 → 入方向 | 放行 TCP `8080`，来源填你的办公网 / 出口 IP；**不要**放行 `9110`（metrics 只绑 `127.0.0.1`） |
+| ACK API Server 访问白名单 | ACK 控制台 → 集群 → 集群信息 → API Server 访问控制 | 开启了白名单时，把 ECS 公网 IP（走内网填内网 IP）加进去 |
+| 工具自身 namespace 白名单 | `deploy/team/.env` 的 `K8S_NAMESPACE_ALLOWLIST` | 允许查询的 namespace，逗号分隔，例如 `default,monitoring`；不设 = 全部允许 |
+
+ECS 的公网 IP 在 ECS 控制台实例详情里，或在 ECS 上执行 `curl ifconfig.me` 查看。
+
+---
+
+## 第 5 步：在 Trae / Claude Desktop 接入
+
+把下面配置加入 MCP 设置，替换两处占位符：
+
+- `<ECS公网IP>`：第 4 步查到的 IP（如果客户端和 ECS 同内网就用内网 IP）
+- `<K8S_MCP_TOKEN>`：第 3 步拿到的 Token
 
 ```json
 {
@@ -131,47 +169,81 @@ docker compose up -d --build
 }
 ```
 
-**安全底线**
+例如 ECS 公网 IP 是 `47.100.1.2`，就写成 `http://47.100.1.2:8080/mcp`。
 
-- 阿里云安全组只放行办公网 / 你的出口 IP 访问 `8080`，不要开 `0.0.0.0/0`
-- 必须设置强随机 `K8S_MCP_TOKEN`，并定期轮换（compose 没设 token 会拒绝启动）
-- 用 `K8S_NAMESPACE_ALLOWLIST` 缩小可查范围（例如 `default,monitoring`）
-- 不要把 8080 直接暴露到公网；建议前置网关（JWT / SSO / 审计）
+保存后重启 Trae / Claude Desktop，工具列表里应出现 `kubernetes` 的 7 个工具。
 
-## 服务有几个、装在哪里、kubeconfig 怎么被调用
+---
 
-### 个人模式：0 个常驻服务
+## 第 6 步：验证
 
-| 东西 | 数量 | 装在哪 |
-|---|---|---|
-| `k8s-mcp` 进程 | 1 个（随 MCP 客户端启动/退出） | `pip install -e .` 装进 Python 环境，入口命令 `k8s-mcp` |
-| kubeconfig | 1 份 | 默认 `~/.kube/config`；或 `mcp.json` 的 `env` 里用 `K8S_KUBECONFIG` 指定 |
-| 端口 | 0 个 | stdio 传输，不监听任何端口 |
+在 Trae 对话框里问：
 
-调用方式：Trae / Claude Desktop 按 `mcp.json` 拉起 `k8s-mcp` 子进程 → 子进程里的 `K8sClient` 读取 `K8S_KUBECONFIG`（没设就读 `~/.kube/config`）→ 用里面的凭据访问 Kubernetes API Server。
+```
+帮我看看集群现在有没有异常的 Pod
+```
 
-### 团队模式：1 个常驻服务
+Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_logs` / `list_events`），返回集群健康情况和异常 Pod。
 
-| 东西 | 数量 | 装在哪 |
-|---|---|---|
-| `k8s-mcp` 容器 | 1 个（`docker compose up -d` 常驻） | Workbench 登录的那台 ECS 上，镜像 `k8s-mcp:0.1.0` |
-| kubeconfig | 1 份 | ECS 上的 `deploy/team/kubeconfig`，只读挂载进容器 `/kubeconfig`，容器内通过 `K8S_KUBECONFIG=/kubeconfig` 读取 |
-| 端口 | 2 个 | `8080`：MCP 入口 `POST /mcp`（对外）；`9110`：metrics（只绑 `127.0.0.1`） |
-| 团队成员机器 | 0 个服务 | 只在自己的 Trae / Claude Desktop 里填 `mcp.json`（URL + Bearer token） |
+也可以直接问：
 
-调用方式：成员 Agent 发 `POST http://<ECS公网IP>:8080/mcp` → `BearerAuthMiddleware` 校验 token → FastMCP 工具 → `K8sClient` 读取容器内 `/kubeconfig` → 访问 Kubernetes API Server。
+```
+列出集群里的节点
+```
 
-没有额外的数据库、网关或 Agent 服务：整个项目就是这一个服务（个人模式连常驻服务都没有）。
+---
+
+## 常见问题排查
+
+| 现象 | 原因 / 解决 |
+|---|---|
+| `docker: command not found` | 第 1 步没装 Docker，重新执行安装命令 |
+| 脚本提示 `未找到 kubeconfig` | 第 2 步没把 kubeconfig 放到 `~/.kube/config` |
+| `curl: (7) Failed to connect` | 容器没起来：`docker logs k8s-mcp` 查看报错 |
+| Trae 连接超时 | 安全组没放行 8080，或 URL 里的 IP 写错 |
+| 返回 401 | `Authorization` 里的 token 和 `deploy/team/.env` 里的不一致 |
+| `UPSTREAM_ERROR: 加载 Kubernetes 配置失败` | kubeconfig 内容不对，或 ECS 不在 ACK API Server 白名单 |
+| `PERMISSION_DENIED` | kubeconfig 对应身份没有读权限，可用第 2.4 步的只读脚本 |
+| `CIRCUIT_OPEN` | 后端连续失败触发熔断，等 30 秒再试 |
+
+---
+
+## 个人模式（可选）
+
+如果 kubeconfig 就在**运行 Trae 的那台机器**上，可以不用 ECS 服务，直接本机 stdio：
+
+```bash
+pip install -e .
+bash scripts/quickstart.sh personal
+```
+
+把打印出的配置粘贴到 Trae / Claude Desktop：
+
+```json
+{
+  "mcpServers": {
+    "kubernetes": {
+      "command": "k8s-mcp",
+      "env": {
+        "K8S_MCP_METRICS_PORT": "0"
+      }
+    }
+  }
+}
+```
+
+> kubeconfig 不在 `~/.kube/config` 时，在 `env` 里加 `"K8S_KUBECONFIG": "~/.kube/config-readonly"`。
+> 个人模式没有端口、没有鉴权，权限边界就是本机 kubeconfig。
+
+---
 
 ## 架构图
 
 ![k8s-query-mcp 架构图](docs/architecture.svg)
 
-- **个人入口**：stdio 子进程，无端口、无鉴权，权限边界是本机 `~/.kube/config`
+- **个人入口**：stdio 子进程，无端口、无鉴权，权限边界是本机 kubeconfig
 - **团队入口**：`POST /mcp` + `Bearer token`，权限边界是 kubeconfig 对应身份的只读权限
 - **统一内核**：FastMCP 7 个只读工具 → `_run` 统一包装（request_id / 计时 / metrics / 日志）→ 前置校验（namespace 白名单 / 截断 / 超时 / 熔断）→ `K8sClient` → Kubernetes API Server
-
-> 图源：[docs/architecture.svg](docs/architecture.svg)（可编辑的静态 SVG）
 
 ## 调用流程（按文件）
 
@@ -179,24 +251,12 @@ docker compose up -d --build
 
 | 文件 | 做什么 |
 |---|---|
-| `deploy/personal/mcp.json` | 个人入口配置：stdio 启动 `k8s-mcp` |
 | `deploy/team/docker-compose.yaml` | 团队入口：构建镜像、启动 HTTP 服务（`/mcp`） |
-| `pyproject.toml` | 定义 `k8s-mcp` 命令 → `k8s_mcp.server:main` |
-| `Dockerfile` | 容器入口：`python -m k8s_mcp.server` |
-| `k8s_mcp/server.py` | `main()` 解析传输方式；`BearerAuthMiddleware`；7 个只读工具；`_run` 统一包装（request_id / 计时 / metrics / 日志 / 错误格式） |
+| `deploy/personal/mcp.json` | 个人入口配置：stdio 启动 `k8s-mcp` |
+| `k8s_mcp/server.py` | `main()`；`BearerAuthMiddleware`；7 个只读工具；`_run` 统一包装 |
 | `k8s_mcp/core.py` | 配置与错误契约；参数与范围校验；`K8sClient`（凭据加载 / 熔断 / 超时 / 错误映射）；结果整形与截断；日志脱敏 |
-| `tests/test_core.py` | 用假对象覆盖 `core.py` 的整形、截断、白名单、熔断、错误映射 |
-| `scripts/quickstart.*` | 一键安装 / 生成 token / 启动部署 |
-
-## 特性
-
-- **只读**：7 个查询工具，没有 create / update / delete / exec，也**不提供 Secret 读取**
-- **结果整形**：返回精简字段而不是完整 `V1Pod` JSON，避免把模型 context 撑爆
-- **防护**：namespace 白名单、列表截断、日志截断、请求超时、熔断
-- **统一响应包**：`{ok, data, meta}` / `{ok, error:{code, message}}`，调用方靠 `error.code` 分支
-- **自身可观测**：Prometheus metrics（`9110`）+ JSON 结构化日志（写 stderr）
-- **可选鉴权**：设置 `K8S_MCP_TOKEN` 后，HTTP 入口强制 `Authorization: Bearer <token>`
-- **两种传输**：`stdio`（个人接入）/ `streamable-http`（团队常驻，路径 `/mcp`）
+| `scripts/quickstart.sh` | 一键启动 |
+| `scripts/make-readonly-kubeconfig.sh` | 一键生成只读 kubeconfig |
 
 ## 工具列表
 
@@ -211,23 +271,6 @@ docker compose up -d --build
 | `list_events` | 最近事件（按时间倒序） | `namespace`, `limit`, `warnings_only` |
 
 典型排查链路：`cluster_overview` → `list_pods` → `get_pod_logs` / `list_events`。
-
-## 配置项
-
-| 环境变量 | 默认值 | 说明 |
-|---|---|---|
-| `K8S_KUBECONFIG` | 空 | kubeconfig 路径（支持 `~`）；留空用 `~/.kube/config` |
-| `K8S_CONTEXT` | 空 | kubeconfig context；留空用 current-context |
-| `K8S_NAMESPACE_ALLOWLIST` | 空 | 允许查询的 namespace，逗号分隔；空 = 全部 |
-| `K8S_MAX_ITEMS` | `200` | 列表类工具单次最多返回条数 |
-| `K8S_MAX_LOG_LINES` | `500` | `tail_lines` 上限 |
-| `K8S_MAX_LOG_CHARS` | `20000` | 日志返回字符上限（保留尾部） |
-| `K8S_REQUEST_TIMEOUT` | `10` | 单次 API 请求超时（秒） |
-| `K8S_BREAKER_THRESHOLD` | `5` | 连续失败多少次打开熔断 |
-| `K8S_BREAKER_RESET_SECONDS` | `30` | 熔断冷却时间（秒） |
-| `K8S_MCP_HOST` / `K8S_MCP_PORT` | `0.0.0.0` / `8080` | HTTP 监听地址 |
-| `K8S_MCP_METRICS_PORT` | `9110` | 自身 metrics 端口；`<=0` 关闭 |
-| `K8S_MCP_TOKEN` | 空 | HTTP 入口 Bearer token；空 = 不鉴权（仅个人演示） |
 
 ## 响应格式与错误码
 
@@ -261,6 +304,23 @@ docker compose up -d --build
 | `CIRCUIT_OPEN` | 熔断中，稍后重试 |
 | `UPSTREAM_ERROR` | API Server 5xx / 连接失败 |
 | `INTERNAL` | 未预期异常（兜底，不会让进程崩溃） |
+
+## 配置项
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `K8S_KUBECONFIG` | 空 | kubeconfig 路径（支持 `~`）；留空用 `~/.kube/config` |
+| `K8S_CONTEXT` | 空 | kubeconfig context；留空用 current-context |
+| `K8S_NAMESPACE_ALLOWLIST` | 空 | 允许查询的 namespace，逗号分隔；空 = 全部 |
+| `K8S_MAX_ITEMS` | `200` | 列表类工具单次最多返回条数 |
+| `K8S_MAX_LOG_LINES` | `500` | `tail_lines` 上限 |
+| `K8S_MAX_LOG_CHARS` | `20000` | 日志返回字符上限（保留尾部） |
+| `K8S_REQUEST_TIMEOUT` | `10` | 单次 API 请求超时（秒） |
+| `K8S_BREAKER_THRESHOLD` | `5` | 连续失败多少次打开熔断 |
+| `K8S_BREAKER_RESET_SECONDS` | `30` | 熔断冷却时间（秒） |
+| `K8S_MCP_HOST` / `K8S_MCP_PORT` | `0.0.0.0` / `8080` | HTTP 监听地址 |
+| `K8S_MCP_METRICS_PORT` | `9110` | 自身 metrics 端口；`<=0` 关闭 |
+| `K8S_MCP_TOKEN` | 空 | HTTP 入口 Bearer token；空 = 不鉴权（仅个人演示） |
 
 ## 安全设计
 
@@ -298,9 +358,9 @@ deploy/
 scripts/
   quickstart.sh           # 一键开始（bash）
   quickstart.ps1          # 一键开始（PowerShell）
-  make-readonly-kubeconfig.sh  # 一键生成只读 kubeconfig（ServiceAccount + view ClusterRole）
+  make-readonly-kubeconfig.sh  # 一键生成只读 kubeconfig
 docs/
-  architecture.svg        # 架构图（README 引用）
+  architecture.svg        # 架构图
   flow-by-file.svg        # 按文件的调用流程图
 Dockerfile
 pyproject.toml
