@@ -28,6 +28,8 @@ kubectl get nodes
 
 能列出节点就说明 kubeconfig 可用。之后这个工具默认就会读 `~/.kube/config`。
 
+> 不想覆盖本机 `~/.kube/config` 时，可以把 ACK 下载的 kubeconfig 放在任意位置（例如 `~/.kube/ack-config`），用 `K8S_KUBECONFIG` 指定路径即可，工具不会去读别的 kubeconfig。
+
 **可选：换成只读 kubeconfig（不懂 RBAC 就直接跑这个脚本）**
 
 ```bash
@@ -96,6 +98,8 @@ kubeconfig 不在默认路径时，在 `env` 里加一行：
 
 适合：多人共用，部署在 Workbench 登录的那台 ECS 上。服务常驻监听 `8080`，入口 `POST /mcp`，**强制 Bearer token**。
 
+> 推荐用法：kubeconfig 只放在 ECS 上（由服务端读取），团队成员本机不需要 kubeconfig，也不用安装 `k8s-mcp`，只填 `mcp.json` 的 URL 和 token 即可。
+
 ```bash
 bash scripts/quickstart.sh team
 ```
@@ -111,7 +115,7 @@ cp ~/.kube/config ./kubeconfig
 docker compose up -d --build
 ```
 
-团队成员的 Trae / Claude Desktop 接入配置（见 [deploy/team/mcp.json](deploy/team/mcp.json)）：
+团队成员（本机无需 kubeconfig）的 Trae / Claude Desktop 接入配置（见 [deploy/team/mcp.json](deploy/team/mcp.json)）：
 
 ```json
 {
