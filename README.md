@@ -213,7 +213,7 @@ Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_l
 ![k8s-query-mcp 架构图](docs/architecture.svg)
 
 - **入口**：`POST /mcp` + `Bearer token`，权限边界是 kubeconfig 对应身份的只读权限
-- **只读内核**：FastMCP 7 个只读工具 → `_run` 统一包装（request_id / 计时 / metrics / 日志）→ 前置校验（namespace 白名单 / 截断 / 超时 / 熔断）→ `K8sClient` → Kubernetes API Server
+- **只读内核**：FastMCP 7 个只读工具 → `_run` 统一包装（request_id / 计时 / metrics / 日志）→ 前置 Hook 链（`NamespaceHook` → `ArgsHook`，拒绝即返回）→ `K8sClient`（截断 / 超时 / 熔断）→ Kubernetes API Server
 
 ## 调用流程（按文件）
 
@@ -223,7 +223,9 @@ Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_l
 |---|---|
 | `deploy/team/docker-compose.yaml` | 入口：构建镜像、启动 HTTP 服务（`/mcp`） |
 | `k8s_mcp/server.py` | `main()`；`BearerAuthMiddleware`；7 个只读工具；`_run` 统一包装 |
-| `k8s_mcp/core.py` | 配置与错误契约；参数与范围校验；`K8sClient`（凭据加载 / 熔断 / 超时 / 错误映射）；结果整形与截断；日志脱敏 |
+| `k8s_mcp/gateway.py` | `ToolGateway.invoke`：所有工具调用的唯一入口（Hook 链 → 工具） |
+| `k8s_mcp/hooks.py` | 轻量 Hook 链：`Decision` 契约、`NamespaceHook`、`ArgsHook` |
+| `k8s_mcp/core.py` | 配置与错误契约；参数校验函数；`K8sClient`（凭据加载 / 熔断 / 超时 / 错误映射）；结果整形与截断；日志脱敏 |
 | `scripts/quickstart.sh` | 一键启动 |
 | `scripts/make-readonly-kubeconfig.sh` | 一键生成只读 kubeconfig |
 
@@ -240,6 +242,19 @@ Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_l
 | `list_events` | 最近事件（按时间倒序） | `namespace`, `limit`, `warnings_only` |
 
 典型排查链路：`cluster_overview` → `list_pods` → `get_pod_logs` / `list_events`。
+
+## Hook 链（轻量）
+
+所有工具调用统一经 `ToolGateway.invoke`，按固定顺序执行 Hook：
+
+| 顺序 | Hook | 检查内容 | 拒绝码 |
+|---|---|---|---|
+| 1 | `NamespaceHook` | namespace 是否在 `K8S_NAMESPACE_ALLOWLIST` 内（`all_namespaces=True` 时跳过，结果由工具按白名单过滤） | `FORBIDDEN_NAMESPACE` / `INVALID_ARGUMENT` |
+| 2 | `ArgsHook` | `get_pod_logs` 的 `name` / `tail_lines`、`list_events` 的 `limit` | `INVALID_ARGUMENT` |
+
+任一 Hook 返回 `DENY` 立即返回，不执行后面的 Hook，也不碰 Kubernetes API。
+
+> 定位说明：入口 Bearer token 在 `BearerAuthMiddleware`；审批与审计库刻意不做（保持轻量）。新增规则只需写一个 `Hook` 子类加入 `build_default_hooks()`，工具函数无需改动。
 
 ## 响应格式与错误码
 
@@ -314,9 +329,12 @@ python -m unittest discover -s tests -v
 ```
 k8s_mcp/
   core.py                 # Config / K8sClient / CircuitBreaker / 整形 / 截断 / 错误码 / 日志
+  hooks.py                # 轻量 Hook 链：Decision / NamespaceHook / ArgsHook
+  gateway.py              # ToolGateway：所有工具调用的唯一入口
   server.py               # FastMCP + 7 个工具 + 可选 Bearer 鉴权 + metrics
 tests/
   test_core.py
+  test_hooks.py
 deploy/
   team/
     docker-compose.yaml   # HTTP 常驻服务 + 强制 token

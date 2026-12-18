@@ -59,8 +59,8 @@
   <text class="nodeSub" x="186" y="430">request_id · 计时 · metrics · 结构化日志</text>
 
   <rect class="node" x="170" y="468" width="380" height="56" rx="8"/>
-  <text class="nodeTitle" x="186" y="490">前置校验</text>
-  <text class="nodeSub" x="186" y="510">namespace 白名单 · 结果截断 · 超时 · 熔断</text>
+  <text class="nodeTitle" x="186" y="490">前置 Hook 链（ToolGateway）</text>
+  <text class="nodeSub" x="186" y="510">NamespaceHook → ArgsHook · DENY 即返回</text>
 
   <rect class="node" x="170" y="548" width="380" height="56" rx="8"/>
   <text class="nodeTitle" x="186" y="570">K8sClient</text>

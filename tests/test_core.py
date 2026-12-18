@@ -297,12 +297,19 @@ class TestServerEnvelope(unittest.TestCase):
         from k8s_mcp import server
 
         self.server = server
-        self._old_cfg, self._old_client = server._cfg, server._client
+        self._old_cfg, self._old_client, self._old_gateway = (
+            server._cfg,
+            server._client,
+            server._gateway,
+        )
         server._cfg = Config()
         server._client = NS()
+        server._gateway = None
 
     def tearDown(self):
-        self.server._cfg, self.server._client = self._old_cfg, self._old_client
+        self.server._cfg = self._old_cfg
+        self.server._client = self._old_client
+        self.server._gateway = self._old_gateway
 
     def test_ok_envelope(self):
         out = self.server._run(

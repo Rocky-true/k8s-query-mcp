@@ -32,7 +32,6 @@ from .core import (
     REJECTED,
     REQUESTS,
     SLOW,
-    check_namespace,
     compact_deployment,
     compact_namespace,
     compact_node,
@@ -45,8 +44,9 @@ from .core import (
     select_events,
     truncate_items,
     truncate_logs,
-    validate_tail_lines,
 )
+from .gateway import ToolGateway
+from .hooks import build_default_hooks
 
 mcp = FastMCP(
     "k8s-query",
@@ -62,13 +62,15 @@ mcp = FastMCP(
 
 _cfg: Config | None = None
 _client: K8sClient | None = None
+_gateway: ToolGateway | None = None
 
 
-def _init() -> tuple[Config, K8sClient]:
-    global _cfg, _client
+def _init() -> tuple[Config, K8sClient, ToolGateway]:
+    global _cfg, _client, _gateway
     if _cfg is None:
         _cfg = Config.from_env()
         _client = K8sClient(_cfg)
+        _gateway = ToolGateway(_cfg, build_default_hooks())
         log_json(
             "k8s_mcp.start",
             kubeconfig=_cfg.kubeconfig or "(default)",
@@ -76,8 +78,11 @@ def _init() -> tuple[Config, K8sClient]:
             max_items=_cfg.max_items,
             max_log_lines=_cfg.max_log_lines,
             namespace_allowlist=list(_cfg.namespace_allowlist),
+            hooks=[h.name for h in _gateway.hooks],
         )
-    return _cfg, _client  # type: ignore[return-value]
+    elif _gateway is None:
+        _gateway = ToolGateway(_cfg, build_default_hooks())
+    return _cfg, _client, _gateway  # type: ignore[return-value]
 
 
 def _count_rows(data: Any) -> int:
@@ -92,14 +97,15 @@ def _count_rows(data: Any) -> int:
 def _run(
     tool: str,
     fn: Callable[[Config, K8sClient], tuple[Any, dict]],
+    args: dict[str, Any] | None = None,
     **log_fields: Any,
 ) -> dict:
-    """统一包装：计时 / 自身指标 / 结构化日志 / 错误标准化。"""
+    """统一包装：Hook 链 → 工具 → 计时 / 自身指标 / 结构化日志 / 错误标准化。"""
     req_id = new_request_id()
     started = time.perf_counter()
     try:
-        cfg, client = _init()
-        data, extra_meta = fn(cfg, client)
+        cfg, client, gateway = _init()
+        data, extra_meta = gateway.invoke(tool, args or {}, lambda: fn(cfg, client))
         elapsed = time.perf_counter() - started
         rows = _count_rows(data)
         if elapsed >= cfg.slow_query_seconds:
@@ -242,7 +248,6 @@ def list_pods(
             )
             raw = [p for p in raw if namespace_allowed(cfg, p.metadata.namespace)]
         else:
-            check_namespace(cfg, namespace)
             raw = client.list_pods(
                 namespace=namespace,
                 label_selector=label_selector,
@@ -254,7 +259,16 @@ def list_pods(
         return {"items": items, "total": total}, {"truncated": truncated}
 
     return _run(
-        "list_pods", _fn, namespace=namespace, all_namespaces=all_namespaces
+        "list_pods",
+        _fn,
+        args={
+            "namespace": namespace,
+            "all_namespaces": all_namespaces,
+            "label_selector": label_selector,
+            "field_selector": field_selector,
+        },
+        namespace=namespace,
+        all_namespaces=all_namespaces,
     )
 
 
@@ -277,10 +291,6 @@ def get_pod_logs(
     """
 
     def _fn(cfg: Config, client: K8sClient):
-        if not name:
-            raise AppError(ErrorCode.INVALID_ARGUMENT, "name 不能为空")
-        check_namespace(cfg, namespace)
-        validate_tail_lines(tail_lines, cfg.max_log_lines)
         text = client.get_pod_logs(
             name=name,
             namespace=namespace,
@@ -300,7 +310,19 @@ def get_pod_logs(
         }
         return data, {"truncated": cut}
 
-    return _run("get_pod_logs", _fn, namespace=namespace, pod=name)
+    return _run(
+        "get_pod_logs",
+        _fn,
+        args={
+            "name": name,
+            "namespace": namespace,
+            "container": container,
+            "tail_lines": tail_lines,
+            "previous": previous,
+        },
+        namespace=namespace,
+        pod=name,
+    )
 
 
 @mcp.tool()
@@ -324,7 +346,6 @@ def list_deployments(
             )
             raw = [d for d in raw if namespace_allowed(cfg, d.metadata.namespace)]
         else:
-            check_namespace(cfg, namespace)
             raw = client.list_deployments(
                 namespace=namespace, label_selector=label_selector
             )
@@ -334,7 +355,15 @@ def list_deployments(
         return {"items": items, "total": total}, {"truncated": truncated}
 
     return _run(
-        "list_deployments", _fn, namespace=namespace, all_namespaces=all_namespaces
+        "list_deployments",
+        _fn,
+        args={
+            "namespace": namespace,
+            "all_namespaces": all_namespaces,
+            "label_selector": label_selector,
+        },
+        namespace=namespace,
+        all_namespaces=all_namespaces,
     )
 
 
@@ -353,21 +382,22 @@ def list_events(
     """
 
     def _fn(cfg: Config, client: K8sClient):
-        if namespace:
-            check_namespace(cfg, namespace)
-        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
-            raise AppError(ErrorCode.INVALID_ARGUMENT, "limit 必须是正整数")
-        limit = min(limit, cfg.max_items)
+        effective_limit = min(limit, cfg.max_items)
         raw = client.list_events(namespace=namespace or None)
         items, total, truncated = select_events(
             raw,
             warnings_only=warnings_only,
             allowlist=cfg.namespace_allowlist,
-            limit=limit,
+            limit=effective_limit,
         )
         return {"items": items, "total": total}, {"truncated": truncated}
 
-    return _run("list_events", _fn, namespace=namespace)
+    return _run(
+        "list_events",
+        _fn,
+        args={"namespace": namespace, "limit": limit, "warnings_only": warnings_only},
+        namespace=namespace,
+    )
 
 
 # ---------------------------------------------------------------- HTTP 鉴权
