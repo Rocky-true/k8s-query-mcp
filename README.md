@@ -316,14 +316,6 @@ Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_l
 - **日志脱敏**：结构化日志里的 token / password 等字段自动打码
 - **入口鉴权**：`K8S_MCP_TOKEN` 保护 HTTP 入口，所有请求需带 `Authorization: Bearer <token>`
 
-## 测试
-
-单元测试不依赖真实集群（用假对象覆盖整形、截断、白名单、熔断、错误映射、响应包）：
-
-```bash
-python -m unittest discover -s tests -v
-```
-
 ## 项目结构
 
 ```
@@ -332,16 +324,12 @@ k8s_mcp/
   hooks.py                # 轻量 Hook 链：Decision / NamespaceHook / ArgsHook
   gateway.py              # ToolGateway：所有工具调用的唯一入口
   server.py               # FastMCP + 7 个工具 + 可选 Bearer 鉴权 + metrics
-tests/
-  test_core.py
-  test_hooks.py
 deploy/
   team/
     docker-compose.yaml   # HTTP 常驻服务 + 强制 token
     mcp.json              # 客户端接入配置
 scripts/
-  quickstart.sh           # 一键开始（bash）
-  quickstart.ps1          # 一键开始（PowerShell）
+  quickstart.sh           # 一键开始
   make-readonly-kubeconfig.sh  # 一键生成只读 kubeconfig
 docs/
   architecture.svg        # 架构图
