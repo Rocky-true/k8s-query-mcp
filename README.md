@@ -308,13 +308,42 @@ Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_l
 
 ## 安全设计
 
-- **无写操作**：代码里没有任何 create/patch/delete/exec 调用
-- **不碰 Secret**：没有 Secret 相关工具
-- **可选的 namespace 白名单**：配置 `K8S_NAMESPACE_ALLOWLIST` 后，非白名单 namespace 直接拒绝
-- **结果可控**：列表超 `K8S_MAX_ITEMS` 截断；日志超 `K8S_MAX_LOG_CHARS` 只留尾部，`meta.truncated` 标出
-- **熔断**：连续 5 次后端故障后打开 30 秒，期间快速失败；401/403/404 不计入熔断
-- **日志脱敏**：结构化日志里的 token / password 等字段自动打码
-- **入口鉴权**：`K8S_MCP_TOKEN` 保护 HTTP 入口，所有请求需带 `Authorization: Bearer <token>`
+### 五层防护
+
+| 层 | 靠什么 | 挡什么 |
+|---|---|---|
+| **入口** | `K8S_MCP_TOKEN`（Bearer 校验，不通过返回 401）；compose 里 token 未设置直接拒绝启动 | 未授权访问 |
+| **网络** | 安全组只放行 `8080` 给办公网/出口 IP；`9110` metrics 只绑 `127.0.0.1` | 公网扫描、非授权来源 |
+| **权限** | 只读 RBAC（`make-readonly-kubeconfig.sh` 用内置 `view` ClusterRole）；代码里没有任何 create/patch/delete/exec，也没有 Secret 相关工具 | 改集群、读 Secret |
+| **策略** | 所有工具调用经 `ToolGateway` → Hook 链：`NamespaceHook`（namespace 白名单）→ `ArgsHook`（`name` / `tail_lines` / `limit` 范围校验），任一 DENY 立即返回，不碰集群 | 越权查 namespace、非法参数 |
+| **后端保护** | 列表最多 `K8S_MAX_ITEMS`（200）条、日志最多 `K8S_MAX_LOG_CHARS`（20000）字符（保留尾部）；单次请求 10s 超时；连续 5 次失败熔断 30s（401/403/404 不计入）；上游异常收敛成 8 个错误码 | 打挂 API Server、超大响应 |
+
+此外：
+
+- **日志脱敏**：结构化日志里的 token / password / secret 等字段自动打码
+- **部署加固**：非 root（uid 65532）、只读根文件系统、`cap_drop: ALL`、`no-new-privileges`、内存/CPU 限制、日志轮转；kubeconfig 只读挂载（`:ro`）
+- **成员本机零凭据**：kubeconfig 只放在 ECS 上，成员只需要 URL + token
+
+### 它能防什么，不能防什么
+
+**能防**：误操作、越权尝试、非法参数、资源滥用、token 泄漏后改集群（只读 RBAC 兜底）。
+
+**不能防**（使用前请知悉）：
+
+- 共享 token 不是 per-user 身份，无法区分“谁查了什么”；需要追责时请前置带身份的网关（JWT / SSO）
+- 没有独立审计库，只有 stderr 结构化日志（依赖日志收集）
+- 容器内是明文 HTTP；跨机器访问请放内网，或前置 Nginx/网关终结 TLS
+- namespace 白名单是逻辑过滤（参数 + 结果），不是数据源物理隔离
+- 有权限的人本来就能看到的数据，本工具也能看到（只读 RBAC 范围内、非 Secret）
+
+### 上线前检查清单
+
+- [ ] `K8S_MCP_TOKEN` 是随机长串，没有写进代码/仓库
+- [ ] 安全组 `8080` 只放行必要来源，未放行 `9110`
+- [ ] ACK API Server 白名单已加入 ECS IP（若集群开启了白名单）
+- [ ] kubeconfig 使用只读凭据（`~/.kube/config-readonly`）
+- [ ] 按需设置 `K8S_NAMESPACE_ALLOWLIST`
+- [ ] `.env`、`kubeconfig` 未被提交到 Git
 
 ## 项目结构
 
