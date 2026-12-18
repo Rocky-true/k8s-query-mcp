@@ -76,7 +76,7 @@ kubectl get nodes
 bash scripts/make-readonly-kubeconfig.sh
 ```
 
-脚本会创建 `k8s-mcp-viewer` ServiceAccount、绑定 Kubernetes 内置只读 `view` ClusterRole，生成 `~/.kube/config-readonly`。后面的 `quickstart team` 会优先使用它。
+脚本会创建 `k8s-mcp-viewer` ServiceAccount、绑定 Kubernetes 内置只读 `view` ClusterRole，生成 `~/.kube/config-readonly`。后面的 `quickstart.sh` 会优先使用它。
 
 ---
 
@@ -92,7 +92,7 @@ cd k8s-query-mcp
 ### 3.2 一键启动
 
 ```bash
-bash scripts/quickstart.sh team
+bash scripts/quickstart.sh
 ```
 
 脚本会自动完成：
@@ -208,42 +208,12 @@ Agent 会调用 `cluster_overview`（必要时再调用 `list_pods` / `get_pod_l
 
 ---
 
-## 个人模式（可选）
-
-如果 kubeconfig 就在**运行 Trae 的那台机器**上，可以不用 ECS 服务，直接本机 stdio：
-
-```bash
-pip install -e .
-bash scripts/quickstart.sh personal
-```
-
-把打印出的配置粘贴到 Trae / Claude Desktop：
-
-```json
-{
-  "mcpServers": {
-    "kubernetes": {
-      "command": "k8s-mcp",
-      "env": {
-        "K8S_MCP_METRICS_PORT": "0"
-      }
-    }
-  }
-}
-```
-
-> kubeconfig 不在 `~/.kube/config` 时，在 `env` 里加 `"K8S_KUBECONFIG": "~/.kube/config-readonly"`。
-> 个人模式没有端口、没有鉴权，权限边界就是本机 kubeconfig。
-
----
-
 ## 架构图
 
 ![k8s-query-mcp 架构图](docs/architecture.svg)
 
-- **个人入口**：stdio 子进程，无端口、无鉴权，权限边界是本机 kubeconfig
-- **团队入口**：`POST /mcp` + `Bearer token`，权限边界是 kubeconfig 对应身份的只读权限
-- **统一内核**：FastMCP 7 个只读工具 → `_run` 统一包装（request_id / 计时 / metrics / 日志）→ 前置校验（namespace 白名单 / 截断 / 超时 / 熔断）→ `K8sClient` → Kubernetes API Server
+- **入口**：`POST /mcp` + `Bearer token`，权限边界是 kubeconfig 对应身份的只读权限
+- **只读内核**：FastMCP 7 个只读工具 → `_run` 统一包装（request_id / 计时 / metrics / 日志）→ 前置校验（namespace 白名单 / 截断 / 超时 / 熔断）→ `K8sClient` → Kubernetes API Server
 
 ## 调用流程（按文件）
 
@@ -251,8 +221,7 @@ bash scripts/quickstart.sh personal
 
 | 文件 | 做什么 |
 |---|---|
-| `deploy/team/docker-compose.yaml` | 团队入口：构建镜像、启动 HTTP 服务（`/mcp`） |
-| `deploy/personal/mcp.json` | 个人入口配置：stdio 启动 `k8s-mcp` |
+| `deploy/team/docker-compose.yaml` | 入口：构建镜像、启动 HTTP 服务（`/mcp`） |
 | `k8s_mcp/server.py` | `main()`；`BearerAuthMiddleware`；7 个只读工具；`_run` 统一包装 |
 | `k8s_mcp/core.py` | 配置与错误契约；参数与范围校验；`K8sClient`（凭据加载 / 熔断 / 超时 / 错误映射）；结果整形与截断；日志脱敏 |
 | `scripts/quickstart.sh` | 一键启动 |
@@ -320,7 +289,7 @@ bash scripts/quickstart.sh personal
 | `K8S_BREAKER_RESET_SECONDS` | `30` | 熔断冷却时间（秒） |
 | `K8S_MCP_HOST` / `K8S_MCP_PORT` | `0.0.0.0` / `8080` | HTTP 监听地址 |
 | `K8S_MCP_METRICS_PORT` | `9110` | 自身 metrics 端口；`<=0` 关闭 |
-| `K8S_MCP_TOKEN` | 空 | HTTP 入口 Bearer token；空 = 不鉴权（仅个人演示） |
+| `K8S_MCP_TOKEN` | 空 | HTTP 入口 Bearer token；团队部署必须设置 |
 
 ## 安全设计
 
@@ -330,7 +299,7 @@ bash scripts/quickstart.sh personal
 - **结果可控**：列表超 `K8S_MAX_ITEMS` 截断；日志超 `K8S_MAX_LOG_CHARS` 只留尾部，`meta.truncated` 标出
 - **熔断**：连续 5 次后端故障后打开 30 秒，期间快速失败；401/403/404 不计入熔断
 - **日志脱敏**：结构化日志里的 token / password 等字段自动打码
-- **可选鉴权**：`K8S_MCP_TOKEN` 只保护 HTTP 入口；stdio 模式依赖本机 kubeconfig 权限
+- **入口鉴权**：`K8S_MCP_TOKEN` 保护 HTTP 入口，所有请求需带 `Authorization: Bearer <token>`
 
 ## 测试
 
@@ -349,12 +318,9 @@ k8s_mcp/
 tests/
   test_core.py
 deploy/
-  personal/
-    mcp.json              # 个人：stdio（无端口无鉴权）
-    mcp.docker.json       # 个人：stdio（docker run -i）
   team/
-    docker-compose.yaml   # 团队：HTTP 常驻 + 强制 token
-    mcp.json              # 团队：http 接入配置
+    docker-compose.yaml   # HTTP 常驻服务 + 强制 token
+    mcp.json              # 客户端接入配置
 scripts/
   quickstart.sh           # 一键开始（bash）
   quickstart.ps1          # 一键开始（PowerShell）

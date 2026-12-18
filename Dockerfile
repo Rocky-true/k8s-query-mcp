@@ -1,9 +1,6 @@
 # k8s-query-mcp 镜像
 # 构建：docker build -t k8s-mcp:0.1.0 .
-# stdio 运行（给 Trae / Claude Desktop）：
-#   docker run -i --rm -v ~/.kube/config:/kubeconfig:ro \
-#     -e K8S_KUBECONFIG=/kubeconfig k8s-mcp:0.1.0
-# HTTP 运行（常驻服务）：docker compose up -d --build
+# 运行（HTTP 常驻服务）：docker compose -f deploy/team/docker-compose.yaml up -d --build
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

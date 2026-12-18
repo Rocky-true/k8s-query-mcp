@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 784" width="720" height="784" role="img" aria-label="k8s-query-mcp 架构图：个人 stdio 与团队 HTTP 入口汇聚到只读内核，再访问 Kubernetes API">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 784" width="720" height="784" role="img" aria-label="k8s-query-mcp 架构图：HTTP 入口汇聚到只读内核，再访问 Kubernetes API">
   <style>
     .bg { fill: #F7F7F8; stroke: rgba(23,23,23,0.12); stroke-width: 1; }
     .title { fill: #171717; font: 600 18px "PingFang SC", "SF Pro Text", system-ui, sans-serif; }
@@ -24,7 +24,7 @@
   <rect class="bg" x="0.5" y="0.5" width="719" height="783" rx="14"/>
 
   <text class="title" x="40" y="46">k8s-query-mcp 架构</text>
-  <text class="caption" x="40" y="68">两条入口，一个只读内核，零写操作</text>
+  <text class="caption" x="40" y="68">一个 HTTP 入口，一个只读内核，零写操作</text>
 
   <defs>
     <marker id="arrowN" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
@@ -39,20 +39,15 @@
   <rect class="nodeExternal" x="200" y="88" width="320" height="40" rx="20"/>
   <text class="nodeTitle" x="360" y="113" text-anchor="middle">Agent · Trae / Claude Desktop / 自研</text>
 
-  <!-- 两条入口 -->
-  <rect class="node" x="60" y="160" width="290" height="74" rx="10"/>
-  <text class="nodeTitle" x="76" y="186">个人部署 · stdio</text>
-  <text class="nodeSub" x="76" y="206">本机子进程 · 无端口 · 无鉴权</text>
-  <text class="nodeSub" x="76" y="222">凭据：~/.kube/config</text>
-
-  <rect class="node" x="370" y="160" width="290" height="74" rx="10"/>
-  <text class="nodeTitle" x="386" y="186">团队部署 · streamable-http</text>
-  <text class="nodeSub" x="386" y="206">POST /mcp · Bearer token</text>
-  <text class="nodeSub" x="386" y="222">凭据：ECS 上的 kubeconfig</text>
+  <!-- 入口 -->
+  <rect class="node" x="170" y="160" width="380" height="74" rx="10"/>
+  <text class="nodeTitle" x="186" y="186">streamable-http · POST /mcp（:8080）</text>
+  <text class="nodeSub" x="186" y="206">Bearer token 鉴权 · 成员本机无需 kubeconfig</text>
+  <text class="nodeSub" x="186" y="222">凭据：ECS 上的 kubeconfig（只读）</text>
 
   <!-- 服务边界 -->
   <rect class="boundary" x="40" y="264" width="640" height="368" rx="14"/>
-  <text class="boundaryLabel" x="56" y="288">k8s-mcp 只读内核</text>
+  <text class="boundaryLabel" x="56" y="288">k8s-mcp 只读内核（ECS 上的容器）</text>
 
   <!-- 内核模块 -->
   <rect class="nodeBrand" x="170" y="308" width="380" height="56" rx="8"/>
@@ -77,11 +72,8 @@
   <text class="nodeSub" x="226" y="718">只读 RBAC 权限</text>
 
   <!-- 连接线 -->
-  <path class="conn" d="M360 128 V142 Q360 146 356 146 H209 Q205 146 205 150 V160" marker-end="url(#arrowN)"/>
-  <path class="connBrand" d="M360 128 V142 Q360 146 364 146 H511 Q515 146 515 150 V160" marker-end="url(#arrowB)"/>
-
-  <path class="conn" d="M205 234 V244 Q205 248 209 248 H296 Q300 248 300 252 V308" marker-end="url(#arrowN)"/>
-  <path class="connBrand" d="M515 234 V244 Q515 248 511 248 H424 Q420 248 420 252 V308" marker-end="url(#arrowB)"/>
+  <path class="conn" d="M360 128 V160" marker-end="url(#arrowN)"/>
+  <path class="connBrand" d="M360 234 V308" marker-end="url(#arrowB)"/>
 
   <path class="conn" d="M360 364 V388" marker-end="url(#arrowN)"/>
   <path class="conn" d="M360 444 V468" marker-end="url(#arrowN)"/>

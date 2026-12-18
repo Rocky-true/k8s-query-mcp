@@ -1,31 +1,6 @@
-﻿# 一键开始：.\scripts\quickstart.ps1 [personal|team]
-param(
-    [ValidateSet("personal", "team")]
-    [string]$Mode = "personal"
-)
-
+﻿# 一键启动团队服务：.\scripts\quickstart.ps1
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
-
-if ($Mode -eq "personal") {
-    python -m pip install -e . -q
-    Write-Host "已安装，k8s-mcp 命令可用。"
-    Write-Host ""
-    Write-Host "把下面这段加入 Trae / Claude Desktop 的 MCP 配置："
-    @'
-{
-  "mcpServers": {
-    "kubernetes": {
-      "command": "k8s-mcp",
-      "env": { "K8S_MCP_METRICS_PORT": "0" }
-    }
-  }
-}
-'@
-    Write-Host ""
-    Write-Host "确保本机 ~/.kube/config 能访问集群即可。"
-    return
-}
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw "需要 docker" }
 Set-Location (Join-Path $PSScriptRoot "..\deploy\team")

@@ -23,7 +23,7 @@
   <rect class="bg" x="0.5" y="0.5" width="719" height="1039" rx="14"/>
 
   <text class="title" x="40" y="46">k8s-query-mcp 调用流程（按文件）</text>
-  <text class="caption" x="40" y="68">配置 / 部署文件启动 → server.py 收请求 → core.py 校验与访问集群</text>
+  <text class="caption" x="40" y="68">部署文件启动 → server.py 收请求 → core.py 校验与访问集群</text>
 
   <defs>
     <marker id="arrowN" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">
@@ -32,28 +32,18 @@
   </defs>
 
   <!-- 入口配置 -->
-  <rect class="entryBox" x="40" y="100" width="300" height="64" rx="8"/>
-  <text class="fileName" x="56" y="128">deploy/personal/mcp.json</text>
-  <text class="boxSub" x="56" y="148">stdio · command: k8s-mcp</text>
+  <rect class="entryBox" x="210" y="100" width="300" height="64" rx="8"/>
+  <text class="fileName" x="226" y="128">deploy/team/docker-compose.yaml</text>
+  <text class="boxSub" x="226" y="148">build Dockerfile · HTTP :8080 /mcp</text>
 
-  <rect class="entryBox" x="380" y="100" width="300" height="64" rx="8"/>
-  <text class="fileName" x="396" y="128">deploy/team/docker-compose.yaml</text>
-  <text class="boxSub" x="396" y="148">build Dockerfile · HTTP :8080</text>
+  <path class="conn" d="M360 164 V200" marker-end="url(#arrowN)"/>
 
-  <path class="conn" d="M190 164 V200" marker-end="url(#arrowN)"/>
-  <path class="conn" d="M530 164 V200" marker-end="url(#arrowN)"/>
+  <!-- 启动 -->
+  <rect class="fileBox" x="210" y="204" width="300" height="64" rx="8"/>
+  <text class="fileName" x="226" y="232">Dockerfile</text>
+  <text class="boxSub" x="226" y="252">CMD python -m k8s_mcp.server</text>
 
-  <!-- 打包 / 启动 -->
-  <rect class="fileBox" x="40" y="204" width="300" height="64" rx="8"/>
-  <text class="fileName" x="56" y="232">pyproject.toml</text>
-  <text class="boxSub" x="56" y="252">k8s-mcp = k8s_mcp.server:main</text>
-
-  <rect class="fileBox" x="380" y="204" width="300" height="64" rx="8"/>
-  <text class="fileName" x="396" y="232">Dockerfile</text>
-  <text class="boxSub" x="396" y="252">CMD python -m k8s_mcp.server</text>
-
-  <path class="connMain" d="M190 268 V284 Q190 288 194 288 H296 Q300 288 300 292 V300" marker-end="url(#arrowN)"/>
-  <path class="connMain" d="M530 268 V284 Q530 288 526 288 H424 Q420 288 420 292 V300" marker-end="url(#arrowN)"/>
+  <path class="connMain" d="M360 268 V300" marker-end="url(#arrowN)"/>
 
   <!-- server.py -->
   <rect class="fileBoxCore" x="40" y="300" width="640" height="232" rx="10"/>
