@@ -6,6 +6,22 @@
 
 下面按「阿里云 Workbench 登录 ECS + ACK 集群」写，照着做能跑起来。整套只起 1 个容器，kubeconfig 放 ECS 上，成员本机什么都不用装。
 
+## 架构
+
+![k8s-query-mcp 架构图](docs/architecture.svg)
+
+对外就一个 `/mcp` 接口，请求带 Bearer Token 鉴权。内部只有 7 个只读查询，没有任何增删改、exec 或者读 Secret 的逻辑。
+
+请求进来先走 `_run` 统一包装（request_id / 计时 / metrics / 日志 / 错误包），再进 `ToolGateway` 做校验：`NamespaceHook` 看 namespace 白名单，`ArgsHook` 校验参数，不合法直接返回，不会去请求 K8s API。校验通过才执行工具实现（结果整形、截断），最后 `K8sClient` 用只读 kubeconfig 连集群，内置 10s 超时和熔断，防止把 APIServer 打挂。
+
+核心文件就这几个：
+
+- `k8s_mcp/server.py`：MCP 入口，7 个工具，Bearer 鉴权，`_run` 统一包装
+- `k8s_mcp/gateway.py` + `k8s_mcp/hooks.py`：调用前的校验入口，先 namespace 白名单再参数校验，不通过就短路
+- `k8s_mcp/core.py`：配置、`K8sClient`（kubeconfig 加载 / 超时 / 熔断 / 错误映射）、结果整形和截断、日志脱敏
+- `deploy/team/docker-compose.yaml`：唯一部署文件
+- `scripts/quickstart.sh`、`scripts/make-readonly-kubeconfig.sh`
+
 ## 部署前准备
 
 - 一台阿里云 ECS（Workbench 能登）
@@ -136,26 +152,6 @@ ECS IP 在控制台实例详情里看，或者在 ECS 上 `curl ifconfig.me`。
 ```
 
 正常会先调 `cluster_overview`，需要的话再调 `list_pods` / `get_pod_logs` / `list_events`。
-
-## 架构
-
-![k8s-query-mcp 架构图](docs/architecture.svg)
-
-对外就一个 `/mcp` 接口，请求带 Bearer Token 鉴权。内部只有 7 个只读查询，没有任何增删改、exec 或者读 Secret 的逻辑。
-
-每次调用先做参数和命名空间校验，不合法直接返回，不会去请求 K8s API。校验通过后才用 kubeconfig 连集群，内置超时、结果截断、熔断，防止把 APIServer 打挂。
-
-按文件的调用顺序：
-
-![按文件的调用流程图](docs/flow-by-file.svg)
-
-核心文件就这几个：
-
-- `k8s_mcp/server.py`：MCP 入口，7 个工具，Bearer 鉴权，统一包装返回
-- `k8s_mcp/gateway.py` + `k8s_mcp/hooks.py`：调用前的校验入口，先 namespace 白名单再参数校验，不通过就短路
-- `k8s_mcp/core.py`：配置、`K8sClient`（kubeconfig 加载 / 超时 / 熔断 / 错误映射）、结果整形和截断、日志脱敏
-- `deploy/team/docker-compose.yaml`：唯一部署文件
-- `scripts/quickstart.sh`、`scripts/make-readonly-kubeconfig.sh`
 
 ## 工具
 
